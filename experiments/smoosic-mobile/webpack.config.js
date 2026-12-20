@@ -1,5 +1,7 @@
 const path = require('path');
 
+const MinimizerPlugin = require('minimizer-webpack-plugin');
+
 module.exports = {
   mode: 'production',
   entry: {
@@ -15,6 +17,11 @@ module.exports = {
     clean: true
   },
   devtool: false,
+  // Webpack 5.114.1's default minifier emits invalid assignment syntax
+  // in smplr's lazy audio chunk. Use the plugin's Terser implementation.
+  optimization: {
+    minimizer: [new MinimizerPlugin({ minify: MinimizerPlugin.terserMinify })]
+  },
   module: {
     rules: [{
       test: resource => resource === require.resolve('smoosic'),
