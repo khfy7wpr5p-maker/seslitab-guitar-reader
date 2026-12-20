@@ -158,7 +158,16 @@ export function createStudentAccountManagementApiClient({
       return Object.freeze([...result.students])
     },
 
-    revokeInvitation(inviteId) {
+    renewInvitation(inviteId, revision) {
+      const id = requiredText(inviteId, 'inviteId', 160)
+      if (!Number.isSafeInteger(revision) || revision < 0) throw new TypeError('Invalid revision.')
+      return authenticatedRequest(
+        `teacher/invitations/${encodeURIComponent(id)}/renew`,
+        { method: 'POST', body: { revision } },
+      )
+    },
+
+    revokeInvitation(inviteId, revision) {
       const normalizedInviteId = requiredText(
         inviteId,
         'inviteId',
@@ -166,7 +175,7 @@ export function createStudentAccountManagementApiClient({
       )
       return authenticatedRequest(
         `teacher/invitations/${encodeURIComponent(normalizedInviteId)}/revoke`,
-        { method: 'POST' },
+        { method: 'POST', body: revision === undefined ? undefined : { revision } },
       )
     },
   })

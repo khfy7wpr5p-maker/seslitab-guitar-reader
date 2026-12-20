@@ -22,18 +22,18 @@ const qualification = readFileSync(
 
 test('TD-PROD-15 pins the qualified direct and transitive security versions', () => {
   assert.equal(packageJson.dependencies.multer, '2.5.0')
-  assert.equal(packageJson.devDependencies['firebase-tools'], '15.32.0')
+  assert.equal(packageJson.devDependencies['firebase-tools'], '15.40.0')
   assert.equal(packageJson.overrides?.['@grpc/grpc-js'], '^1.13.6')
 
   assert.equal(packageLock.packages[''].dependencies.multer, '2.5.0')
   assert.equal(
     packageLock.packages[''].devDependencies['firebase-tools'],
-    '15.32.0',
+    '15.40.0',
   )
   assert.equal(packageLock.packages['node_modules/multer'].version, '2.5.0')
   assert.equal(
     packageLock.packages['node_modules/firebase-tools'].version,
-    '15.32.0',
+    '15.40.0',
   )
 
   const grpcEntries = Object.entries(packageLock.packages)
@@ -53,6 +53,21 @@ test('TD-PROD-15 pins the qualified direct and transitive security versions', ()
       true,
       `${path} must stay at or above the qualified 1.13.6 security floor within major 1`,
     )
+  }
+})
+
+test('v54 locks the qualified build and transport dependencies', () => {
+  assert.equal(packageJson.devDependencies.vite, '8.4.4')
+  for (const [name, version] of Object.entries({
+    vite: '8.4.4',
+    glob: '14.0.9',
+    tar: '8.1.10',
+    'websocket-driver': '0.8.3',
+  })) {
+    const entries = Object.entries(packageLock.packages)
+      .filter(([path]) => path.endsWith('node_modules/' + name))
+    assert.ok(entries.length > 0, name)
+    for (const [path, entry] of entries) assert.equal(entry.version, version, path)
   }
 })
 

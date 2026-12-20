@@ -1,3 +1,7 @@
+import {
+  canRenew, isActiveStudent, isPending, STUDENT_APP_URL,
+} from './services/teacherStudentManagementController.js'
+
 if (typeof globalThis.document !== 'undefined') {
   void import('./teacherStudentManagementUi.css')
 }
@@ -32,6 +36,24 @@ function metadataText(value) {
   return typeof value === 'string' && value.trim().length > 0
     ? value.trim()
     : '—'
+}
+
+const statusNames = new Map(Object.entries({
+  ACTIVE: 'Aktif', INVITED: 'Davet bekliyor', ACTIVATING: 'Etkinleştiriliyor', INACTIVE: 'Pasif',
+  PENDING: 'Bekliyor', ACCEPTED: 'Kabul edildi', EXPIRED: 'Süresi doldu', REVOKED: 'İptal edildi',
+  ONLINE: 'Çevrimiçi', OFFLINE: 'Çevrimdışı', UNKNOWN: 'Bilinmiyor',
+}))
+
+function statusName(value) {
+  return statusNames.get(value) ?? 'Bilinmiyor'
+}
+
+function studentSummary(row) {
+  const name = metadataText(row?.displayNameOrNickname)
+  if (row?.state === 'ACTIVE') return `${name} · Aktif · ${statusName(row.presenceState)}`
+  if (row?.invitationStatus === 'EXPIRED') return `${name} · Davetin süresi doldu`
+  if (row?.invitationStatus === 'REVOKED') return `${name} · Davet iptal edildi`
+  return `${name} · ${statusName(row?.state)}`
 }
 
 function safeRows(viewModel) {
@@ -82,7 +104,7 @@ export function mountTeacherStudentManagementUi({
       textNode(
         root,
         'p',
-        'Öğrenciyi e-posta ile davet edin ve hesap durumunu görüntüleyin.',
+        'Giriş yardımı veya davet işlemleri için öğrencinin adına dokunun.',
         'teacher-student-management__intro',
       ),
     )
@@ -110,6 +132,7 @@ export function mountTeacherStudentManagementUi({
     )
     refresh.type = 'button'
     refresh.addEventListener('click', async () => {
+      if (destroyed || section.parentElement !== host) return
       try {
         await trustedController.refresh()
         render('Öğrenci listesi yenilendi.')
@@ -118,25 +141,6 @@ export function mountTeacherStudentManagementUi({
       }
     })
     actions.appendChild(refresh)
-
-    if (viewModel?.invitationLinkReady === true) {
-      const copy = textNode(
-        root,
-        'button',
-        'Bağlantıyı Kopyala',
-        'btn btn-secondary',
-      )
-      copy.type = 'button'
-      copy.addEventListener('click', async () => {
-        try {
-          await trustedController.copyInvitationLink()
-          render('Davet bağlantısı kopyalandı.')
-        } catch {
-          render('Davet bağlantısı kopyalanamadı.')
-        }
-      })
-      actions.appendChild(copy)
-    }
 
     section.appendChild(actions)
 
@@ -187,14 +191,17 @@ export function mountTeacherStudentManagementUi({
 
     form.addEventListener('submit', async (event) => {
       event?.preventDefault?.()
+      if (destroyed || section.parentElement !== host || submit.disabled) return
+      submit.disabled = true
       try {
         await trustedController.createInvitation({
           email: email.value,
           displayNameOrNickname: displayName.value,
         })
-        render('Davet bağlantısı hazır.')
+        const id = trustedController.getViewModel().invitationManagementId
+        render(id ? 'Davet bağlantısı hazır.' : 'Daveti kontrol etmek için listeyi yenileyin.', id)
       } catch {
-        render('Davet oluşturulamadı.')
+        render('Davet oluşturulamadı. Listeyi yenileyip mevcut davetleri kontrol edin.')
       }
     })
 
@@ -213,6 +220,81 @@ export function mountTeacherStudentManagementUi({
     const list = root.createElement('div')
     list.className = 'teacher-student-management__list'
 
+    function renderAccess(details, row) {
+      const id = row.managementId
+      const feedback = textNode(root, 'p', '')
+      feedback.setAttribute('role', 'status')
+      const stale = () => destroyed || section.parentElement !== host
+      function action(parent, label, run) {
+        const button = textNode(root, 'button', label, 'btn btn-secondary')
+        button.type = 'button'
+        button.addEventListener('click', async () => {
+          if (stale() || button.disabled) return
+          button.disabled = true
+          try { await run() } finally { button.disabled = false }
+        })
+        parent.appendChild(button)
+        return button
+      }
+
+      if (isActiveStudent(row)) {
+        details.appendChild(textNode(root, 'p',
+          'Yeni davet gerekmez. Öğrenci aynı e-postayla giriş yapabilir. Şifresini hatırlamıyorsa giriş ekranında “Şifremi unuttum” seçeneğini kullanabilir.'))
+        action(details, 'Giriş Bağlantısını Kopyala', async () => {
+          try {
+            await trustedController.copyStudentAppLink(id)
+            feedback.textContent = 'Giriş bağlantısı kopyalandı. Öğrencinizle paylaşabilirsiniz.'
+          } catch {
+            feedback.textContent = `Kopyalanamadı. Giriş adresi ${STUDENT_APP_URL}`
+          }
+        })
+      }
+
+      if (isPending(row) && viewModel.invitationLinkReady && viewModel.invitationManagementId === id) {
+        action(details, 'Bağlantıyı Kopyala', async () => {
+          try {
+            await trustedController.copyInvitationLink(id)
+            render('Davet bağlantısı kopyalandı.', id)
+          } catch {
+            feedback.textContent = 'Davet bağlantısı kopyalanamadı. Yeniden deneyin.'
+          }
+        })
+      }
+
+      if (canRenew(row)) {
+        const panel = root.createElement('div')
+        panel.className = 'teacher-student-management__confirm'
+        panel.hidden = true
+        panel.id = details.id + '-renew'
+        const toggle = action(details, 'Daveti Yenile', () => {
+          toggleDisclosure(toggle, panel)
+          if (!panel.hidden) cancel.focus?.()
+        })
+        toggle.setAttribute('aria-expanded', 'false')
+        toggle.setAttribute('aria-controls', panel.id)
+        panel.appendChild(textNode(root, 'p',
+          'Eski bağlantı geçersiz olacak. Yeni bağlantıyı kopyalayıp öğrenciyle paylaşın. Otomatik e-posta gönderilmez.'))
+        const cancel = action(panel, 'Vazgeç', () => {
+          toggleDisclosure(toggle, panel)
+          toggle.focus?.()
+        })
+        action(panel, 'Yeni Bağlantı Oluştur', async () => {
+          toggle.disabled = cancel.disabled = true
+          feedback.textContent = 'Davet yenileniyor…'
+          try {
+            const next = await trustedController.renewInvitation(id)
+            render(next.invitationLinkReady
+              ? 'Davet yenilendi. Bağlantıyı kopyalayıp paylaşın.'
+              : 'Davet durumu değişti. Listeyi kontrol edin.', id)
+          } catch {
+            render('Davet yenileme sonucu doğrulanamadı. Listeyi yenileyip kontrol edin.', id)
+          }
+        })
+        details.appendChild(panel)
+      }
+      details.appendChild(feedback)
+    }
+
     rows.forEach((row, index) => {
       const article = root.createElement('article')
       article.className = 'teacher-student-management__row'
@@ -221,7 +303,7 @@ export function mountTeacherStudentManagementUi({
       const summary = textNode(
         root,
         'button',
-        `${metadataText(row?.displayNameOrNickname)} · ${metadataText(row?.state)} · ${metadataText(row?.presenceState)}`,
+        studentSummary(row),
         'teacher-student-management__row-summary',
       )
       summary.type = 'button'
@@ -236,13 +318,13 @@ export function mountTeacherStudentManagementUi({
       details.className = 'teacher-student-management__row-details'
       details.hidden = !isExpanded
       details.appendChild(
-        textNode(root, 'p', `Durum: ${metadataText(row?.state)}`),
+        textNode(root, 'p', `Durum: ${statusName(row?.state)}`),
       )
       details.appendChild(
         textNode(
           root,
           'p',
-          `Bağlantı: ${metadataText(row?.presenceState)}`,
+          `Bağlantı: ${statusName(row?.presenceState)}`,
         ),
       )
       details.appendChild(
@@ -270,11 +352,13 @@ export function mountTeacherStudentManagementUi({
         textNode(
           root,
           'p',
-          `Davet: ${metadataText(row?.invitationStatus)}`,
+          `Davet: ${statusName(row?.invitationStatus)}`,
         ),
       )
 
-      if (row?.invitationStatus === 'PENDING') {
+      if (row?.managementId) renderAccess(details, row)
+
+      if (isPending(row)) {
         const revoke = textNode(
           root,
           'button',
@@ -284,6 +368,7 @@ export function mountTeacherStudentManagementUi({
         revoke.type = 'button'
         revoke.addEventListener('click', async () => {
           try {
+            if (destroyed || section.parentElement !== host) return
             await trustedController.revokeInvitation(
               row.managementId,
             )
@@ -315,6 +400,9 @@ export function mountTeacherStudentManagementUi({
 
     section.appendChild(list)
     host.replaceChildren(section)
+    if (expandedManagementId) {
+      section.querySelector('[aria-expanded="true"]')?.focus?.()
+    }
   }
 
   render()

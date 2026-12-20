@@ -1,4 +1,5 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 
 const root = resolve('.')
@@ -11,6 +12,17 @@ if (!existsSync(resolve(buildSource, 'mobile.js'))) {
   throw new Error('Smoosic mobile bundle was not produced.')
 }
 
+// Dynamic audio chunks must parse before any editor assets are published.
+const scripts = readdirSync(buildSource).filter(file => file.endsWith('.js'))
+for (const filename of scripts) {
+  const input = readFileSync(resolve(buildSource, filename))
+  try {
+    execFileSync(process.execPath, ['--check', '--input-type=commonjs'], { input, stdio: ['pipe', 'ignore', 'ignore'] })
+  } catch (cause) {
+    throw new Error(`Smoosic syntax check failed for ${filename}`, { cause })
+  }
+}
+
 rmSync(target, { recursive: true, force: true })
 mkdirSync(buildTarget, { recursive: true })
 
@@ -20,10 +32,15 @@ for (const file of ['mobile.css', 'musicxml-compat.js', 'status-visibility.js', 
   cpSync(from, resolve(target, file))
 }
 
-for (const file of readdirSync(buildSource)) {
-  if (!file.endsWith('.js')) continue
+for (const file of scripts) {
   cpSync(resolve(buildSource, file), resolve(buildTarget, file))
 }
+
+// The embedded editor resolves ../styles/images/logo.png from /smoosic-editor/.
+cpSync(
+  resolve(root, 'experiments/smoosic-mobile/node_modules/smoosic/release/styles/images/logo.png'),
+  resolve(root, 'public/styles/images/logo.png'),
+)
 
 const html = `<!doctype html>
 <html lang="tr">

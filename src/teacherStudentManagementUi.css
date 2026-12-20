@@ -111,6 +111,9 @@
 
 .teacher-student-management__row-details .btn {
   width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  white-space: normal;
   margin-top: 0.25rem;
 }
 
@@ -123,4 +126,21 @@
   .teacher-student-management__invite-form .btn {
     min-height: 42px;
   }
+}
+
+.teacher-student-management__confirm:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--neutral-50);
+}
+
+.teacher-student-management__row-details [role="status"] {
+  overflow-wrap: anywhere;
+}
+
+.teacher-student-management__row-details [role="status"]:empty {
+  display: none;
 }

@@ -105,3 +105,31 @@ test('Human Gate 3 teacher account client uses a fresh Firebase bearer token and
   const serialized = JSON.stringify(calls)
   assert.doesNotMatch(serialized, /teacherId|studentId/i)
 })
+
+test('renew passes just the revision with fresh authentication and no cache', async () => {
+  const createClient = await loadFactory()
+  const calls = []
+  const api = createClient({
+    baseUrl: 'https://account.test/',
+    async getIdToken() { return 'fresh' },
+    async fetchImpl(url, init) { calls.push({ url, init }); return jsonResponse(200, {}) },
+  })
+  await api.renewInvitation('invite-a', 2)
+  assert.equal(calls[0].url, 'https://account.test/teacher/invitations/invite-a/renew')
+  assert.equal(calls[0].init.body, '{"revision":2}')
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer fresh')
+  assert.equal(calls[0].init.cache, 'no-store')
+  for (const bad of [-1, undefined, '1']) {
+    assert.throws(() => api.renewInvitation('invite-a', bad), TypeError)
+  }
+  assert.equal(calls.length, 1)
+})
+
+test('revoke carries the displayed revision for a renewed link', async () => {
+  const client = (await loadFactory())({
+    baseUrl: 'https://account.test',
+    async getIdToken() { return 'teacher' },
+    async fetchImpl(url, init) { return jsonResponse(200, { body: init.body }) },
+  })
+  assert.equal((await client.revokeInvitation('invite-a', 3)).body, '{"revision":3}')
+})
