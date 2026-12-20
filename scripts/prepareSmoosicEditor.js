@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { Script } from 'node:vm'
+import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 
 const root = resolve('.')
@@ -15,7 +15,12 @@ if (!existsSync(resolve(buildSource, 'mobile.js'))) {
 // Dynamic audio chunks must parse before any editor assets are published.
 const scripts = readdirSync(buildSource).filter(file => file.endsWith('.js'))
 for (const filename of scripts) {
-  new Script(readFileSync(resolve(buildSource, filename), 'utf8'), { filename })
+  const input = readFileSync(resolve(buildSource, filename))
+  try {
+    execFileSync(process.execPath, ['--check', '--input-type=commonjs'], { input, stdio: ['pipe', 'ignore', 'ignore'] })
+  } catch (cause) {
+    throw new Error(`Smoosic syntax check failed for ${filename}`, { cause })
+  }
 }
 
 rmSync(target, { recursive: true, force: true })
