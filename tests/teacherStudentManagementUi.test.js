@@ -89,7 +89,7 @@ test('student management UI starts compact and exposes accessible invite and stu
     true,
   )
 
-  const studentToggle = findButton(host, 'Ayşe · INVITED · UNKNOWN')
+  const studentToggle = findButton(host, 'Ayşe · Davet bekliyor')
   assert.ok(studentToggle)
   assert.equal(studentToggle.getAttribute('aria-expanded'), 'false')
   const detailsId = studentToggle.getAttribute('aria-controls')
@@ -99,7 +99,7 @@ test('student management UI starts compact and exposes accessible invite and stu
   assert.equal(details.id, detailsId)
   assert.equal(details.hidden, true)
   assert.doesNotMatch(visibleText(host), /0 oturum/)
-  assert.doesNotMatch(visibleText(host), /Davet: PENDING/)
+  assert.doesNotMatch(visibleText(host), /Davet: Bekliyor/)
 
   await inviteToggle.dispatchEventAsync({ type: 'click' })
   assert.equal(inviteToggle.getAttribute('aria-expanded'), 'true')
@@ -109,7 +109,8 @@ test('student management UI starts compact and exposes accessible invite and stu
   assert.equal(studentToggle.getAttribute('aria-expanded'), 'true')
   assert.equal(details.hidden, false)
   assert.match(visibleText(host), /0 oturum/)
-  assert.match(visibleText(host), /Davet: PENDING/)
+  assert.match(visibleText(host), /Bağlantı: Bilinmiyor/)
+  assert.match(visibleText(host), /Davet: Bekliyor/)
 })
 
 test('student management UI creates invitations without rendering the raw one-time link and preserves UNKNOWN presence', async () => {
@@ -137,6 +138,7 @@ test('student management UI creates invitations without rendering the raw one-ti
       vm = Object.freeze({
         ...vm,
         invitationLinkReady: true,
+        invitationManagementId: 'invite-a',
       })
       return vm
     },
@@ -166,8 +168,8 @@ test('student management UI creates invitations without rendering the raw one-ti
   const handle = mount({ root, host, controller })
   assert.equal(host.querySelector('h2').textContent, 'Öğrenci Yönetimi · 1')
   assert.match(visibleText(host), /Ayşe/)
-  assert.match(visibleText(host), /INVITED/)
-  assert.match(visibleText(host), /UNKNOWN/)
+  assert.match(visibleText(host), /Davet bekliyor/)
+  assert.doesNotMatch(visibleText(host), /UNKNOWN/)
   assert.doesNotMatch(visibleText(host), /0 oturum/)
 
   await findButton(host, '+ Öğrenci Davet Et').dispatchEventAsync({
@@ -205,13 +207,13 @@ test('student management UI creates invitations without rendering the raw one-ti
   assert.deepEqual(calls.at(-1), ['copy'])
   assert.doesNotMatch(visibleText(host), /Davet bağlantısı hazır/)
 
-  const studentToggle = findButton(host, 'Ayşe · INVITED · UNKNOWN')
+  const studentToggle = findButton(host, 'Ayşe · Davet bekliyor')
   await studentToggle.dispatchEventAsync({ type: 'click' })
   await findButton(host, 'Daveti İptal Et').dispatchEventAsync({
     type: 'click',
   })
   assert.deepEqual(calls.at(-1), ['revoke', 'invite-a'])
-  assert.match(visibleText(host), /REVOKED/)
+  assert.match(visibleText(host), /İptal edildi/)
 
   handle.destroy()
   assert.equal(host.children.length, 0)
@@ -251,11 +253,11 @@ test('student management UI hides active metadata until the compact student row 
     },
   })
 
-  const summary = findButton(host, 'Ayşe · ACTIVE · ONLINE')
+  const summary = findButton(host, 'Ayşe · Aktif · Çevrimiçi')
   assert.ok(summary)
   let text = visibleText(host)
-  assert.match(text, /ACTIVE/)
-  assert.match(text, /ONLINE/)
+  assert.match(text, /Aktif/)
+  assert.match(text, /Çevrimiçi/)
   assert.doesNotMatch(text, /7 oturum/)
   assert.doesNotMatch(text, /2026-10-08T08:00:00.000Z/)
   assert.doesNotMatch(text, /2026-10-08T07:30:00.000Z/)

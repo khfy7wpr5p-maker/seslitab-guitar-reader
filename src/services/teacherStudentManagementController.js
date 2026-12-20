@@ -61,27 +61,44 @@ export function createTeacherStudentManagementController({
   let rows = Object.freeze([])
   let loading = false
   let errorCode = null
-  let pendingInvitationLink = null
+  let pending = null
+  let busy = false
 
   function getViewModel() {
     return Object.freeze({
-      rows,
-      loading,
-      errorCode,
-      invitationLinkReady:
-        pendingInvitationLink !== null,
+      rows, loading, errorCode,
+      invitationLinkReady: pending !== null && !busy && isPending(listed(pending.id)),
+      invitationManagementId: pending?.id ?? null,
     })
   }
 
-  async function refresh() {
+  function listed(id) {
+    const matches = rows.filter(row => row?.managementId === id)
+    return matches.length === 1 ? matches[0] : null
+  }
+
+  async function exclusive(operation) {
+    if (busy) throw new Error('Student management is busy.')
+    busy = true
+    try {
+      await operation()
+    } finally {
+      busy = false
+    }
+    return getViewModel()
+  }
+
+  async function loadRows() {
     loading = true
     errorCode = null
     try {
-      rows = boundedRows(
-        await client.listStudents(),
-      )
-      return getViewModel()
+      rows = boundedRows(await client.listStudents())
+      if (pending) {
+        const row = listed(pending.id)
+        if (!isPending(row) || (row.invitationRevision ?? 0) !== pending.revision) pending = null
+      }
     } catch (error) {
+      rows = Object.freeze([])
       errorCode = publicErrorCode(error)
       throw error
     } finally {
@@ -89,79 +106,98 @@ export function createTeacherStudentManagementController({
     }
   }
 
-  async function createInvitation({
-    email,
-    displayNameOrNickname,
-  } = {}) {
-    errorCode = null
-    let result
-    try {
-      result = await client.createInvitation({
-        email,
-        displayNameOrNickname,
-      })
-      pendingInvitationLink = requiredText(
-        result?.invitationLink,
-        'invitationLink',
-        4096,
-      )
-      await refresh()
-      return getViewModel()
-    } catch (error) {
-      errorCode = publicErrorCode(error)
-      throw error
+  function refresh() {
+    return exclusive(loadRows)
+  }
+
+  function remember(result, revision) {
+    pending = {
+      id: requiredText(result?.inviteId, 'inviteId', 160),
+      link: requiredText(result?.invitationLink, 'invitationLink', 4096),
+      revision,
     }
   }
 
-  async function copyInvitationLink() {
-    if (pendingInvitationLink === null) {
-      throw new Error('Invitation copy unavailable.')
-    }
-
-    try {
-      await trustedClipboard.writeText(
-        pendingInvitationLink,
-      )
-    } catch {
-      throw new Error('Invitation copy unavailable.')
-    }
-
-    pendingInvitationLink = null
-    return getViewModel()
+  function changeInvitation(operation) {
+    return exclusive(async () => {
+      errorCode = null
+      try {
+        await operation()
+        await loadRows()
+      } catch (error) {
+        errorCode = publicErrorCode(error)
+        throw error
+      }
+    })
   }
 
-  async function revokeInvitation(managementId) {
-    const inviteId = requiredText(
-      managementId,
-      'managementId',
-      256,
-    )
-    const row = rows.find(
-      (candidate) =>
-        candidate?.managementId === inviteId,
-    )
+  function createInvitation({ email, displayNameOrNickname } = {}) {
+    return changeInvitation(async () => {
+      const result = await client.createInvitation({ email, displayNameOrNickname })
+      remember(result, 0)
+    })
+  }
 
-    if (row?.invitationStatus !== 'PENDING') {
-      throw new Error(
-        'Pending invitation is not available.',
-      )
-    }
+  function renewInvitation(id) {
+    return changeInvitation(async () => {
+      const row = listed(id)
+      if (!canRenew(row)) throw new Error('Invitation renewal unavailable.')
+      if (pending?.id === id) pending = null
+      const result = await client.renewInvitation(id, row.invitationRevision)
+      if (result?.inviteId !== id || result.revision !== row.invitationRevision + 1) {
+        throw new Error('Unexpected renewal result.')
+      }
+      remember(result, result.revision)
+    })
+  }
 
-    try {
-      await client.revokeInvitation(inviteId)
-      await refresh()
-      return getViewModel()
-    } catch (error) {
-      errorCode = publicErrorCode(error)
-      throw error
-    }
+  function copyInvitationLink(id = pending?.id) {
+    return exclusive(async () => {
+      if (!pending || pending.id !== id || !isPending(listed(id))) {
+        throw new Error('Invitation copy unavailable.')
+      }
+      try {
+        await trustedClipboard.writeText(pending.link)
+      } catch {
+        throw new Error('Invitation copy unavailable.')
+      }
+      pending = null
+    })
+  }
+
+  function copyStudentAppLink(id) {
+    return exclusive(async () => {
+      if (!isActiveStudent(listed(id))) throw new Error('Student access unavailable.')
+      await trustedClipboard.writeText(STUDENT_APP_URL)
+    })
+  }
+
+  function revokeInvitation(id) {
+    return changeInvitation(async () => {
+      const row = listed(id)
+      if (!isPending(row)) throw new Error('Pending invitation is not available.')
+      await client.revokeInvitation(id, row.invitationRevision)
+      if (pending?.id === id) pending = null
+    })
   }
 
   return Object.freeze({
-    refresh,
-    createInvitation,
-    copyInvitationLink,
-    revokeInvitation,
-    getViewModel,
+    refresh, createInvitation, renewInvitation, copyInvitationLink,
+    copyStudentAppLink, revokeInvitation, getViewModel,
   })
+}
+
+export const STUDENT_APP_URL = 'https://st-student-app.onrender.com/'
+
+export function isPending(row) {
+  return row?.state === 'INVITED' && row.invitationStatus === 'PENDING' && !row.studentId
+}
+
+export function canRenew(row) {
+  return Number.isSafeInteger(row?.invitationRevision) && row.invitationRevision >= 0 &&
+    (isPending(row) || (row.state === 'INACTIVE' && row.invitationStatus === 'EXPIRED' && !row.studentId))
+}
+
+export function isActiveStudent(row) {
+  return row?.state === 'ACTIVE' && row.invitationStatus === 'ACCEPTED' && Boolean(row.studentId)
 }

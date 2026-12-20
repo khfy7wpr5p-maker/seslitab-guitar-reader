@@ -118,9 +118,95 @@ test('production mount loads teacher student-management rows with a fresh Fireba
     /teacherId|studentId/i,
   )
   assert.match(visibleText(host), /Ayşe/)
-  assert.match(visibleText(host), /ACTIVE/)
-  assert.match(visibleText(host), /ONLINE/)
+  assert.match(visibleText(host), /Aktif/)
+  assert.match(visibleText(host), /Çevrimiçi/)
 
   handle.destroy()
   assert.equal(host.children.length, 0)
+})
+
+test('student access controls stay on the correct row and never send account or assignment requests', async () => {
+  const mount = await loadMount()
+  const root = createFakeDocument()
+  const host = root.createElement('div')
+  const copied = []
+  const calls = []
+  const students = [
+    { managementId: 'one', state: 'INVITED', invitationStatus: 'PENDING' },
+    { managementId: 'two', state: 'ACTIVE', invitationStatus: 'ACCEPTED', studentId: 'student' },
+    { managementId: 'three', state: 'INACTIVE', invitationStatus: 'REVOKED' },
+  ]
+  const handle = mount({
+    root, host, baseUrl: 'https://accounts.example.test',
+    async getIdToken() { return 'test' },
+    async fetchImpl(url, init) {
+      calls.push(init.method)
+      return jsonResponse(200, { students })
+    },
+    clipboard: { async writeText(text) { copied.push(text) } },
+  })
+  await handle.ready
+  const [pending, active, inactive] = host.querySelectorAll('.teacher-student-management__row')
+  const button = (node, name) => node.querySelectorAll('button').find(b => b.textContent === name)
+  const label = 'Giriş Bağlantısını Kopyala'
+  assert.equal(button(pending, label), undefined)
+  assert.equal(button(inactive, label), undefined)
+  assert.equal(button(active, 'Daveti İptal Et'), undefined)
+  await active.querySelector('button').dispatchEventAsync({ type: 'click' })
+  assert.match(visibleText(active), /Şifremi unuttum/)
+  await button(active, label).dispatchEventAsync({ type: 'click' })
+  assert.deepEqual(copied, ['https://st-student-app.onrender.com/'])
+  assert.match(visibleText(active), /Giriş bağlantısı kopyalandı/)
+  assert.deepEqual(calls, ['GET'])
+  handle.destroy()
+  await button(active, label).dispatchEventAsync({ type: 'click' })
+  assert.equal(copied.length, 1)
+})
+
+test('renewal confirms invalidation, uses the displayed revision once and reveals only a row-scoped copy action', async () => {
+  const mount = await loadMount()
+  const root = createFakeDocument()
+  const host = root.createElement('div')
+  const copied = []
+  const calls = []
+  let revision = 0
+  const handle = mount({
+    root, host, baseUrl: 'https://accounts.example.test',
+    async getIdToken() { return 'test' },
+    async fetchImpl(url, init) {
+      calls.push([url, init.method, init.body])
+      if (init.method === 'POST') {
+        revision++
+        return jsonResponse(200, {
+          inviteId: 'one', revision, invitationLink: 'https://student.example/#/invite/NEW',
+        })
+      }
+      return jsonResponse(200, { students: [
+        { managementId: 'one', state: revision ? 'INVITED' : 'INACTIVE',
+          invitationStatus: revision ? 'PENDING' : 'EXPIRED', invitationRevision: revision },
+        { managementId: 'two', state: 'INVITED', invitationStatus: 'PENDING' },
+      ] })
+    },
+    clipboard: { async writeText(text) { copied.push(text) } },
+  })
+  await handle.ready
+  const rows = () => host.querySelectorAll('.teacher-student-management__row')
+  const button = (node, name) => node.querySelectorAll('button').find(b => b.textContent === name)
+  const click = node => node.dispatchEventAsync({ type: 'click' })
+  await click(rows()[0].querySelector('button'))
+  assert.equal(button(rows()[1], 'Daveti Yenile'), undefined)
+  await click(button(rows()[0], 'Daveti Yenile'))
+  await click(button(rows()[0], 'Vazgeç'))
+  assert.equal(calls.length, 1)
+  await click(button(rows()[0], 'Daveti Yenile'))
+  const confirm = button(rows()[0], 'Yeni Bağlantı Oluştur')
+  await Promise.all([click(confirm), click(confirm)])
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[1], ['https://accounts.example.test/teacher/invitations/one/renew', 'POST', '{"revision":0}'])
+  assert.equal(button(rows()[1], 'Bağlantıyı Kopyala'), undefined)
+  assert.doesNotMatch(visibleText(host), /#\/invite\//)
+  await click(button(rows()[0], 'Bağlantıyı Kopyala'))
+  assert.deepEqual(copied, ['https://student.example/#/invite/NEW'])
+  assert.equal(button(host, 'Bağlantıyı Kopyala'), undefined)
+  handle.destroy()
 })
