@@ -15,6 +15,12 @@ module.exports = {
     clean: true
   },
   devtool: false,
+  module: {
+    rules: [{
+      test: resource => resource === require.resolve('smoosic'),
+      loader: path.resolve(__dirname, 'smoosic-export-loader.cjs')
+    }]
+  },
   resolve: {
     extensions: ['.js', '.json']
   },
