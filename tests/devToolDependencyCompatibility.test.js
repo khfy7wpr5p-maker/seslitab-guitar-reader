@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
@@ -28,19 +28,27 @@ test('Firebase rules watcher observes literal rules-file changes and closes clea
   }
 })
 
-test('FTP override retains the CommonJS Client and directory parser used by get-uri', () => {
-  const ftp = firebaseRequire('basic-ftp')
-  const client = new ftp.Client()
+test('Firebase CLI no longer installs the legacy FTP transport', () => {
+  const paths = Object.keys(require('../package-lock.json').packages)
+  assert.deepEqual(paths.filter(path => /node_modules\/(basic-ftp|get-uri)$/.test(path)), [])
+})
+
+test('Firebase tooling can select and round-trip a score through a tar archive', async () => {
+  const { glob } = firebaseRequire('glob')
+  const tar = firebaseRequire('tar')
+  const cwd = await mkdtemp(join(tmpdir(), 'seslitab-archive-'))
+  const output = join(cwd, 'output')
+  const file = join(cwd, 'scores.tar.gz')
   try {
-    for (const method of ['access', 'lastMod', 'list', 'downloadTo', 'close']) {
-      assert.equal(typeof client[method], 'function', method)
-    }
-    const listing = ftp.parseList('-rw-r--r-- 1 owner group 42 Jan 01 2026 score.xml\r\n')
-    assert.equal(listing.length, 1)
-    assert.equal(listing[0].name, 'score.xml')
-    assert.equal(listing[0].size, 42)
-    assert.equal(typeof firebaseRequire('get-uri').getUri, 'function')
+    await mkdir(output)
+    await writeFile(join(cwd, 'score.xml'), '<score-partwise/>')
+    await writeFile(join(cwd, 'other.txt'), 'excluded')
+    const scores = await glob('*.xml', { cwd })
+    assert.deepEqual(scores, ['score.xml'])
+    await tar.create({ cwd, file, gzip: true }, scores)
+    await tar.extract({ cwd: output, file })
+    assert.equal(await readFile(join(output, 'score.xml'), 'utf8'), '<score-partwise/>')
   } finally {
-    client.close()
+    await rm(cwd, { recursive: true, force: true })
   }
 })

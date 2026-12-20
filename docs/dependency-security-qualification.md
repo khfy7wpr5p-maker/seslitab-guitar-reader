@@ -277,3 +277,16 @@ Only dependency declarations/lock, existing version assertions, targeted consume
 checks and this evidence record change. Application implementation, MusicXML
 conversion, authorization, publication and playback code are unchanged. Complete
 acceptance requires the new commit's CI; no merge or deployment is included.
+
+## v54 release qualification
+
+The initial root audit reported 23 findings across the full graph and 8 in production.
+After updating Firebase CLI to 15.40.0, Vite to 8.4.4 and refreshing the lockfile,
+a clean Node 24 install with lifecycle scripts disabled reported zero findings in both
+graphs. The lock includes websocket-driver 0.8.3. Firebase CLI no longer brings in
+get-uri or basic-ftp, so the FTP override was removed.
+
+Only requests for glob 10 and tar 7 are redirected to glob 14.0.9 and tar 8.1.10.
+These major-version overrides affect tooling. Revisit them on the next Firebase CLI
+upgrade. Validation covers literal rules-file watching, glob selection and a compressed
+archive round trip. Keep the full audit and production audit gates unchanged.
