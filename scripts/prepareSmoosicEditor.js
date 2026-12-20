@@ -36,6 +36,12 @@ for (const file of scripts) {
   cpSync(resolve(buildSource, file), resolve(buildTarget, file))
 }
 
+// The embedded editor resolves ../styles/images/logo.png from /smoosic-editor/.
+cpSync(
+  resolve(root, 'experiments/smoosic-mobile/node_modules/smoosic/release/styles/images/logo.png'),
+  resolve(root, 'public/styles/images/logo.png'),
+)
+
 const html = `<!doctype html>
 <html lang="tr">
 <head>
